@@ -38,6 +38,19 @@ function notices() {
   return h;
 }
 
+
+/* What the daily run did in the latest market session: fills (buys, sells, playbook exits) and orders that expired unfilled. */
+function sessionCard() {
+  const day = SESS[M]; if (!day) return "";
+  const fl = S.fills.filter(f => f.portfolio === M && f.date === day).sort((a, b) => (a.side === "SELL" ? 0 : 1) - (b.side === "SELL" ? 0 : 1));
+  const ex = S.orders.filter(o => o.portfolio === M && o.status === "expired" && o.expiry === day);
+  if (!fl.length && !ex.length) return "";
+  const net = fl.reduce((t, f) => t + (f.side === "SELL" ? 1 : -1) * (+f.qty * +f.price) - (+f.fees_total || 0) * 1, 0);
+  const row = f => `<div class="row"><div style="flex:1"><b>${f.side === "SELL" ? "Sold" : "Bought"} ${num(f.qty)} ${esc(f.symbol)}</b> at ${money(f.price)}<br><small class="mut">${esc((f.note || "").replace(/^Playbook: /, "Playbook · ") || (f.source === "manual" ? "Recorded by you" : f.type === "STOP" ? "Stop order" : "Order filled"))}</small></div><b class="${f.side === "SELL" ? "pos" : "neg"}">${f.side === "SELL" ? "+" : "−"}${money(+f.qty * +f.price)}</b></div>`;
+  return `<div class="sec"><h2>Latest session · ${esc(fmtDate(day))}</h2><button data-act="tab" data-v="orders" data-t="filled">All trades</button></div>
+    <div class="card flush">${fl.map(row).join("")}${ex.map(o => `<div class="row"><div style="flex:1"><b>${esc(o.symbol)} order expired</b><br><small class="mut">${esc(o.side)} ${num(o.qty)} was not filled, funds released</small></div><b class="mut">—</b></div>`).join("")}
+    ${fl.length ? `<div class="row" style="justify-content:space-between"><small class="mut">Net cash effect after charges</small><b class="${net >= 0 ? "pos" : "neg"}">${sgnm(net)}</b></div>` : ""}</div>`;
+}
 Views.home = function () {
   const a = ACC, d = MD[M], cur = MKT[M].name;
   let h = notices() + '<div class="dcols"><div class="dmain">';
@@ -53,6 +66,7 @@ Views.home = function () {
       <div class="acts"><button data-act="addfunds">Add funds</button><button class="alt" data-act="neworder">New order</button></div></div>`;
   }
 
+  h += sessionCard();
   const P = a ? a.positions.slice(0, 4) : [];
   if (P.length) h += `<div class="sec"><h2>Open positions</h2><button data-act="tab" data-v="port">View all (${a.positions.length})</button></div><div class="card flush">${P.map(posRow).join("")}</div>`;
   const pend = livePending().filter(o => !o.parent_id || o.status === "pending");

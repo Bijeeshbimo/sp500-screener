@@ -34,7 +34,7 @@ function render() {
 }
 function refreshLayers() { LAYERS.forEach(L => { if (L.opts.render) L.opts.render(); }); }
 
-ACT.tab = el => { if (LAYERS.length) return closeAll(() => ACT.tab(el)); TAB = el.dataset.v; render(); $("#view").scrollTop = 0; if (["home", "scan"].includes(TAB)) ensureMarket(M); };
+ACT.tab = el => { if (LAYERS.length) return closeAll(() => ACT.tab(el)); TAB = el.dataset.v; if (el.dataset.t) OTAB = el.dataset.t; render(); $("#view").scrollTop = 0; if (["home", "scan"].includes(TAB)) ensureMarket(M); };
 ACT.mkt = async el => {
   if (!segOn(el.dataset.v)) return;
   M = el.dataset.v; ls.set("bd-m", M); render();
