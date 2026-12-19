@@ -30,7 +30,7 @@ function ticketHtml(pref) {
   const tags = [...new Set(S.fills.concat(S.orders).map(x => x.tag).filter(Boolean))];
   const risk = (S.settings.risk || {})[m.toLowerCase()] || "";
   const symField = pref.sym ? `<input type="hidden" name="sym" value="${esc(pref.sym)}">` :
-    `<label class="fld"><span>Symbol</span><input name="sym" list="symlist" autocomplete="off" autocapitalize="characters" placeholder="e.g. ${india ? "RELIANCE" : "AAPL"}"><datalist id="symlist">${rowsOf(m).map(r => `<option value="${esc(r.sym)}">${esc(r.name)}</option>`).join("")}</datalist></label>`;
+    `<label class="fld"><span>Symbol</span><input name="sym" id="symin" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="characters" placeholder="Type a symbol or company name, e.g. ${india ? "RELIANCE" : "AAPL"}"><div class="sugg" id="sugg" hidden></div></label>`;
   return `<div class="tk-hd ${side === "SELL" ? "sell" : ""}" id="tk-hd"><div class="r1"><div><b id="tk-sym">${esc(pref.sym || "New order")}</b><small id="tk-name">${esc(MKT[m].name)} equity · end-of-day fill</small></div>
       <span class="sw2"><button type="button" data-act="tkside" data-v="BUY" aria-pressed="${side === "BUY"}">Buy</button><button type="button" data-act="tkside" data-v="SELL" aria-pressed="${side === "SELL"}">Sell</button></span></div>
     <div class="px"><span id="tk-px">–</span><span id="tk-chg"></span></div></div>
@@ -189,6 +189,34 @@ function fillCard(f) {
     <div class="btnrow" style="margin-top:12px"><button class="btn sm ghost" data-act="editfill" data-id="${f.id}">Edit</button><button class="btn sm danger" data-act="delfill" data-id="${f.id}">Delete</button></div></div>`;
 }
 
+
+/* Symbol search for the order ticket: matches the symbol first, then the company name, across the whole universe (A to Z). */
+function universe(m) {
+  const d = MD[m]; if (!d) return [];
+  if (!d._uni) { const seen = new Map(); (d.uni || []).forEach(([a, b]) => seen.set(a, b)); (d.rows || []).forEach(r => { if (!seen.has(r.sym)) seen.set(r.sym, r.name); }); d._uni = [...seen].map(([sym, name]) => ({ sym, name, k: name.toLowerCase() })).sort((a, b) => a.sym.localeCompare(b.sym)); }
+  return d._uni;
+}
+function symMatches(m, q) {
+  q = q.trim().toLowerCase().replace(/\.ns$/, ""); if (!q) return [];
+  const u = universe(m), out = [], add = r => { if (out.length < 8 && !out.includes(r)) out.push(r); };
+  u.filter(r => r.sym.toLowerCase() === q).forEach(add);
+  u.filter(r => r.sym.toLowerCase().startsWith(q)).forEach(add);
+  u.filter(r => r.k.startsWith(q)).forEach(add);
+  u.filter(r => r.k.includes(q) || r.sym.toLowerCase().includes(q)).forEach(add);
+  return out;
+}
+document.addEventListener("input", e => {
+  const t = e.target; if (!t || t.id !== "symin") return;
+  const box = $("#sugg"), f = t.form; if (!box || !f) return;
+  const m = f.dataset.m || M, list = symMatches(m, t.value);
+  box.hidden = !list.length || e.__pick;
+  box.innerHTML = list.map(r => `<button type="button" class="sg" data-sym="${esc(r.sym)}"><b>${esc(r.sym)}</b><span>${esc(r.name)}</span></button>`).join("");
+});
+document.addEventListener("pointerdown", e => {
+  const b = e.target.closest && e.target.closest(".sg"); const box = $("#sugg");
+  if (b) { e.preventDefault(); const t = $("#symin"); t.value = b.dataset.sym; box.hidden = true; const ev = new Event("input", { bubbles: true }); ev.__pick = true; t.dispatchEvent(ev); t.blur(); }
+  else if (box && !(e.target.id === "symin")) box.hidden = true;
+});
 const PB_NAME = { t1: "Target 1", t2: "Target 2" };
 function pbCard(o) {
   const st = o.pb_state, cur = MKT[o.portfolio].cur, pb = o.pb || {};

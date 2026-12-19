@@ -337,3 +337,9 @@ ul.ins li.good::before { background: var(--up); } ul.ins li.warn::before { backg
 .dfld .dtxt { padding-right: 44px; } .dfld .dtxt.bad { border-color: var(--dn); }
 .dfld .dcal { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border: 0; background: none; color: var(--mut); display: grid; place-items: center; cursor: pointer; }
 .fld .dfld .dnat, .dfld .dnat { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; padding: 0; border: 0; min-height: 0; }
+
+.fld { position: relative; }
+.sugg { position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; z-index: 5; background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.25); max-height: 280px; overflow: auto; }
+.sugg[hidden] { display: none; }
+.sg { display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: left; padding: 11px 14px; border: 0; background: none; color: var(--ink); font-size: 15px; cursor: pointer; }
+.sg + .sg { border-top: 1px solid var(--line); } .sg b { min-width: 74px; } .sg span { color: var(--mut); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1250,7 +1250,8 @@ def process_market(code: str, cons: pd.DataFrame, prices: dict, loaded: dict) ->
         "coverage": coverage,
         "cfg": page_cfg(code),
     }
-    return {"rows": rows, "meta": meta}
+    uni = sorted({(str(a), str(b)) for a, b in zip(cons["symbol"], cons["name"])})   # the whole universe, for the order ticket's symbol search
+    return {"rows": rows, "meta": meta, "uni": [list(x) for x in uni]}
 
 
 # --------------------------------------------------------------- earnings --
