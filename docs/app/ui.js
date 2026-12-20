@@ -212,7 +212,8 @@ const rowsOf = m => (MD[m] && MD[m].rows) || [];
 function refPrice(sym, m) {
   m = m || M;
   const arr = PM[toYf(sym, m)]; if (arr && arr.length) return arr[arr.length - 1].close;
-  const r = rowsOf(m).find(x => x.sym === sym); return r ? r.close : null;
+  const r = rowsOf(m).find(x => x.sym === sym); if (r) return r.close;
+  const u = ((MD[m] && MD[m].uni) || []).find(x => x[0] === sym); return u && u[2] ? u[2] : null;
 }
 function blockedFunds(m) {
   const out = { total: 0, items: {}, unpriced: 0 };

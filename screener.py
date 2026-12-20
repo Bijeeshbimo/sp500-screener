@@ -1198,6 +1198,7 @@ def process_market(code: str, cons: pd.DataFrame, prices: dict, loaded: dict) ->
     dates: list[str] = []
     ret6: dict[str, tuple[str, float]] = {}
     scanned = 0
+    quote: dict[str, tuple[float, float]] = {}          # last close and day change for every scanned stock
     for yf_sym, df in prices.items():
         if yf_sym not in meta_by_yf.index:
             continue
@@ -1205,6 +1206,11 @@ def process_market(code: str, cons: pd.DataFrame, prices: dict, loaded: dict) ->
         if len(df) < MIN_BARS:
             continue
         scanned += 1
+        try:
+            cl = df["Close"].astype(float).dropna()
+            quote[yf_sym] = (round(float(cl.iloc[-1]), 2), round((float(cl.iloc[-1]) / float(cl.iloc[-2]) - 1.0) * 100.0, 2))
+        except Exception:
+            pass
         last = df.index[-1].strftime("%Y-%m-%d")
         dates.append(last)
         r6 = six_month_return(df)
@@ -1250,8 +1256,11 @@ def process_market(code: str, cons: pd.DataFrame, prices: dict, loaded: dict) ->
         "coverage": coverage,
         "cfg": page_cfg(code),
     }
-    uni = sorted({(str(a), str(b)) for a, b in zip(cons["symbol"], cons["name"])})   # the whole universe, for the order ticket's symbol search
-    return {"rows": rows, "meta": meta, "uni": [list(x) for x in uni]}
+    # the whole universe, for the order ticket's symbol search: [symbol, name, last close, day %]
+    uni = {}
+    for a, b, y in zip(cons["symbol"], cons["name"], cons["yf"]):
+        uni[str(a)] = [str(a), str(b)] + (list(quote[y]) if y in quote else [])
+    return {"rows": rows, "meta": meta, "uni": [uni[k] for k in sorted(uni)]}
 
 
 # --------------------------------------------------------------- earnings --

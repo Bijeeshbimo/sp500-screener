@@ -90,10 +90,11 @@ function openTicket(pref) {
     g("pbinfo").textContent = !pbOn ? "" : ep > 0 && st > 0 && R > 0 ? `1R = ${money(R)}. Sells ${pbc.t1_pct}% at ${money(ep + pbc.t1_r * R)} (${pbc.t1_r}R) and ${pbc.t2_pct}% at ${money(ep + pbc.t2_r * R)} (${pbc.t2_r}R); stop to cost at ${pbc.be_r}R; the rest goes on a close below the ${pbc.ema_len} EMA.` : "Enter the entry price and an initial stop-loss below it.";
     // header
     g("tk-sym").textContent = sym || "New order";
-    const close = row ? row.close : refPrice(sym, m);
-    g("tk-name").textContent = row ? row.name : MKT[m].name + " equity · end-of-day fill";
+    const ui = !row && sym ? universe(m).find(x => x.sym === sym) : null, info = row || ui;
+    const close = info && info.close ? info.close : refPrice(sym, m);
+    g("tk-name").textContent = info ? info.name : MKT[m].name + " equity · end-of-day fill";
     g("tk-px").textContent = close ? money(close) : "–";
-    g("tk-chg").textContent = row ? " " + pct(row.chg) + " today" : "";
+    g("tk-chg").textContent = info && info.chg != null ? " " + pct(info.chg) + " today" : "";
     // footer
     const px = ep || close;
     const sum = g("tk-sum"), need = g("tk-need");
@@ -193,7 +194,7 @@ function fillCard(f) {
 /* Symbol search for the order ticket: matches the symbol first, then the company name, across the whole universe (A to Z). */
 function universe(m) {
   const d = MD[m]; if (!d) return [];
-  if (!d._uni) { const seen = new Map(); (d.uni || []).forEach(([a, b]) => seen.set(a, b)); (d.rows || []).forEach(r => { if (!seen.has(r.sym)) seen.set(r.sym, r.name); }); d._uni = [...seen].map(([sym, name]) => ({ sym, name, k: name.toLowerCase() })).sort((a, b) => a.sym.localeCompare(b.sym)); }
+  if (!d._uni) { const seen = new Map(); (d.uni || []).forEach(([a, b, c, g]) => seen.set(a, [b, c, g])); (d.rows || []).forEach(r => seen.set(r.sym, [r.name, r.close, r.chg])); d._uni = [...seen].map(([sym, [name, close, chg]]) => ({ sym, name, close, chg, k: String(name).toLowerCase() })).sort((a, b) => a.sym.localeCompare(b.sym)); }
   return d._uni;
 }
 function symMatches(m, q) {
