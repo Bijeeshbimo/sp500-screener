@@ -46,6 +46,15 @@ EMA_FAST = 20               # EMA used for the "extension" measure
 RS_LOOKBACK = 126          # sessions (about 6 months) for the relative-strength rank
 EMA_SLOW = 50                # second EMA drawn on the hover chart
 ATR_PERIOD = 14
+# 20 EMA pullback screen. The trend rules are fixed here; the bands and the stop limit are adjustable on the page.
+PB_TREND = 20               # sessions the 20 EMA must have stayed above the 50 EMA (and over which the 50 EMA must rise)
+PB_HIGH = 50                # the recent high must be the highest of this many sessions...
+PB_RECENT = 15              # ...and must have been made within this many sessions
+PB_TOUCH = 3                # sessions in which a low may have tested the 20 EMA before a rebound
+PB_STOP_BUFFER = 0.005      # stop sits this far under the lowest low of the dip
+PB_MIN_BARS = 120
+# widest values the page offers; stocks outside them are not sent to the page at all
+PB_MAX_ABOVE, PB_MAX_BELOW, PB_MAX_TOUCH, PB_MAX_STOP = 10.0, 5.0, 5.0, 20.0
 SETTLE_MINUTES = 15       # wait this long after the close before trusting the day's final candle
 PREVIEW_DAYS = 126          # sessions of candles shown in the hover chart
 
@@ -146,30 +155,9 @@ def rs_ranks(returns: dict[str, float]) -> dict[str, int]:
     return {k: int(round((v - 1) / (len(r) - 1) * 99)) for k, v in r.items()}
 
 
-def breakout_stats(df: pd.DataFrame) -> dict | None:
-    """Reduce one stock's daily bars (ascending dates; columns Open/High/Low/Close/Volume)
-    to the numbers the page needs. Returns None if the stock cannot match for any
-    lookback >= MIN_LOOKBACK."""
-    df = df.dropna(subset=["Open", "High", "Low", "Close"])
+def _row_fields(df: pd.DataFrame, h: np.ndarray, c: np.ndarray, v: np.ndarray) -> dict:
+    """The numbers both screens show for a stock (price, chart, volume, context)."""
     n = len(df)
-    if n < MIN_BARS:
-        return None
-
-    h = df["High"].to_numpy(dtype=float)
-    c = df["Close"].to_numpy(dtype=float)
-    v = df["Volume"].fillna(0).to_numpy(dtype=float) if "Volume" in df else np.zeros(n)
-
-    # n1: consecutive previous sessions (back from yesterday) whose high is below today's close
-    viol = np.flatnonzero(h[:-1] >= c[-1])
-    n1 = (n - 1) if viol.size == 0 else (n - 2) - int(viol[-1])
-
-    # n2: consecutive sessions before yesterday (back from the day before) with close <= yesterday's close
-    viol2 = np.flatnonzero(c[:-2] > c[-2])
-    n2 = (n - 2) if viol2.size == 0 else (n - 3) - int(viol2[-1])
-
-    if n1 < max(MIN_LOOKBACK, n2 + 2):      # no lookback N >= MIN_LOOKBACK satisfies both conditions
-        return None
-
     prior_vol = v[-1 - ADV_WINDOW:-1]
     prior_dollar = (c * v)[-1 - ADV_WINDOW:-1]
     mean_vol = float(prior_vol.mean())
@@ -181,11 +169,6 @@ def breakout_stats(df: pd.DataFrame) -> dict | None:
     e_fast = cs.ewm(span=EMA_FAST, adjust=False).mean().to_numpy()
     e_slow = cs.ewm(span=EMA_SLOW, adjust=False).mean().to_numpy()
     ema_fast = float(e_fast[-1])
-    # Breakout level for ANY lookback N = highest high of the previous N sessions. As N grows this is a
-    # staircase, so keep only the steps: [[k, level], ...] means "from N = k sessions on, the level is `level`".
-    prev_hi = np.maximum.accumulate(h[:-1][::-1])
-    steps = [[int(i + 1), round(float(prev_hi[i]), 2)] for i in range(len(prev_hi))
-             if i == 0 or prev_hi[i] > prev_hi[i - 1]]
     pv = min(PREVIEW_DAYS, n)
     r2 = lambda a: np.round(np.asarray(a, dtype=float)[-pv:], 2).tolist()
     cx = {
@@ -224,13 +207,92 @@ def breakout_stats(df: pd.DataFrame) -> dict | None:
         "ext20": round((float(c[-1]) / ema_fast - 1.0) * 100.0, 1),
         "cx": cx,
         "x": x,
-        "lv": steps,
         "rvol": round(float(v[-1]) / mean_vol, 2) if mean_vol > 0 else 0.0,
         "adv": int(prior_dollar.mean()),
-        "n1": int(n1),
-        "n2": int(n2),
         "bars": int(n - 1),
     }
+
+
+def breakout_stats(df: pd.DataFrame) -> dict | None:
+    """Reduce one stock's daily bars (ascending dates; columns Open/High/Low/Close/Volume)
+    to the numbers the page needs. Returns None if the stock cannot match for any
+    lookback >= MIN_LOOKBACK."""
+    df = df.dropna(subset=["Open", "High", "Low", "Close"])
+    n = len(df)
+    if n < MIN_BARS:
+        return None
+
+    h = df["High"].to_numpy(dtype=float)
+    c = df["Close"].to_numpy(dtype=float)
+    v = df["Volume"].fillna(0).to_numpy(dtype=float) if "Volume" in df else np.zeros(n)
+
+    # n1: consecutive previous sessions (back from yesterday) whose high is below today's close
+    viol = np.flatnonzero(h[:-1] >= c[-1])
+    n1 = (n - 1) if viol.size == 0 else (n - 2) - int(viol[-1])
+
+    # n2: consecutive sessions before yesterday (back from the day before) with close <= yesterday's close
+    viol2 = np.flatnonzero(c[:-2] > c[-2])
+    n2 = (n - 2) if viol2.size == 0 else (n - 3) - int(viol2[-1])
+
+    if n1 < max(MIN_LOOKBACK, n2 + 2):      # no lookback N >= MIN_LOOKBACK satisfies both conditions
+        return None
+
+    # Breakout level for ANY lookback N = highest high of the previous N sessions. As N grows this is a
+    # staircase, so keep only the steps: [[k, level], ...] means "from N = k sessions on, the level is `level`".
+    prev_hi = np.maximum.accumulate(h[:-1][::-1])
+    steps = [[int(i + 1), round(float(prev_hi[i]), 2)] for i in range(len(prev_hi))
+             if i == 0 or prev_hi[i] > prev_hi[i - 1]]
+    row = _row_fields(df, h, c, v)
+    row.update(lv=steps, n1=int(n1), n2=int(n2))
+    return row
+
+
+def pullback_stats(df: pd.DataFrame) -> dict | None:
+    """A stock in an uptrend that has dipped towards its 20 EMA. Returns None if the trend rules fail or
+    it is nowhere near the widest bands the page offers. "Nearing"/"rebounded" is decided on the page."""
+    df = df.dropna(subset=["Open", "High", "Low", "Close"])
+    n = len(df)
+    if n < PB_MIN_BARS:
+        return None
+    h = df["High"].to_numpy(dtype=float)
+    lo = df["Low"].to_numpy(dtype=float)
+    c = df["Close"].to_numpy(dtype=float)
+    v = df["Volume"].fillna(0).to_numpy(dtype=float) if "Volume" in df else np.zeros(n)
+    cs = pd.Series(c)
+    e20 = cs.ewm(span=EMA_FAST, adjust=False).mean().to_numpy()
+    e50 = cs.ewm(span=EMA_SLOW, adjust=False).mean().to_numpy()
+
+    # trend: 20 above 50 throughout, 50 rising, and a recent high
+    if not (np.all(e20[-PB_TREND:] > e50[-PB_TREND:]) and e50[-1] > e50[-1 - PB_TREND]):
+        return None
+    window = h[-PB_HIGH:]
+    since = int(np.argmax(window[::-1]))              # sessions since the (latest) highest high
+    if since == 0 or since >= PB_RECENT:              # no dip yet, or the high is too old
+        return None
+    peak_i = n - 1 - since
+    peak = float(h[peak_i])
+
+    dist = (c[-1] / e20[-1] - 1.0) * 100.0            # close vs 20 EMA
+    touch = float(np.min(lo[-PB_TOUCH:] / e20[-PB_TOUCH:] - 1.0) * 100.0)   # closest recent low vs 20 EMA
+    bounce = bool(c[-1] > e20[-1] and c[-1] > h[-2])
+    if not (-PB_MAX_BELOW <= dist <= PB_MAX_ABOVE or (bounce and touch <= PB_MAX_TOUCH)):
+        return None
+
+    dip_low = float(lo[peak_i + 1:].min())
+    stop = dip_low * (1.0 - PB_STOP_BUFFER)
+    stop_pct = (c[-1] - stop) / c[-1] * 100.0
+    if not 0 < stop_pct <= PB_MAX_STOP:
+        return None
+    base_vol = float(v[max(0, peak_i - ADV_WINDOW + 1):peak_i + 1].mean())
+
+    row = _row_fields(df, h, c, v)
+    row.update(
+        d20=round(float(dist), 2), touch=round(touch, 2), bounce=bounce,
+        stop=round(stop, 2), stopPct=round(float(stop_pct), 2), peak=round(peak, 2),
+        dip=round((peak - dip_low) / peak * 100.0, 1), since=since,
+        dvol=round(float(v[peak_i + 1:].mean()) / base_vol, 2) if base_vol > 0 else None,
+    )
+    return row
 
 
 # ------------------------------------------------------------ universe -----
@@ -475,6 +537,8 @@ TEMPLATE = r"""<!doctype html>
   @media (prefers-color-scheme: dark) { .newdata { background:#1b2a4a; color:#cfdcff; border-color:#2f4a85; } }
   .tabs { display:inline-flex; gap:4px; background:var(--chip); padding:3px; border-radius:999px; margin:6px 0 12px; }
   .tabs[hidden] { display:none; }
+  [hidden] { display:none !important; }
+  .pvs .stp { stroke:var(--down); stroke-width:1; stroke-dasharray:4 3; }
   .tab { border:0; background:none; color:var(--fg); font:inherit; font-size:14px; padding:5px 16px; border-radius:999px; cursor:pointer; }
   .tab[aria-selected="true"] { background:var(--card); box-shadow:0 1px 3px rgba(0,0,0,.18); font-weight:600; }
   .stats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px; }
@@ -573,6 +637,7 @@ TEMPLATE = r"""<!doctype html>
 <body>
 <div class="wrap">
   <h1>Breakout Screener <a href="paper.html" class="upd" style="text-decoration:none">Paper trading &rarr;</a> <a href="app/" class="upd" style="text-decoration:none" id="ui-modern" title="Switch to the phone-style interface">Modern view</a></h1>
+  <div class="tabs" id="groups" role="tablist" aria-label="Screen"><button type="button" class="tab" role="tab" data-g="bo">N Day breakout</button><button type="button" class="tab" role="tab" data-g="pb">20EMA pullback</button></div><br>
   <div class="tabs" id="tabs" role="tablist"></div>
   <div class="sub"><span id="sub"></span> <button type="button" class="upd" id="chk">Check for new data</button> <span id="chk-msg" aria-live="polite"></span></div>
   <div class="newdata" id="newdata" hidden>New data is available. <button type="button" id="loadnew">Load it</button></div>
@@ -586,14 +651,20 @@ TEMPLATE = r"""<!doctype html>
   <section class="ctl">
     <button class="reset" id="reset" type="button">Reset</button>
     <div class="grid">
-      <label>Lookback (sessions)<input id="n" type="number" inputmode="numeric" min="5" step="1"></label>
+      <label class="bo">Lookback (sessions)<input id="n" type="number" inputmode="numeric" min="5" step="1"></label>
       <label><span id="l-adv">Min avg daily $ volume ($M)</span><input id="adv" type="number" inputmode="decimal" min="0" step="1"></label>
       <label><span id="l-px">Min price ($)</span><input id="px" type="number" inputmode="decimal" min="0" step="0.5"></label>
-      <label>Max day change (%)<input id="cap" type="number" inputmode="decimal" min="0" step="1" placeholder="no cap"></label>
+      <label class="bo">Max day change (%)<input id="cap" type="number" inputmode="decimal" min="0" step="1" placeholder="no cap"></label>
       <label>Show<select id="top">
         <option value="20">Top 20</option><option value="50">Top 50</option>
         <option value="100">Top 100</option><option value="0">All matches</option></select></label>
+      <label class="pb">Nearing: max % above 20 EMA<input id="above" type="number" inputmode="decimal" min="0" max="10" step="0.5"></label>
+      <label class="pb">Nearing: max % below 20 EMA<input id="below" type="number" inputmode="decimal" min="0" max="5" step="0.5"></label>
+      <label class="pb">Rebound: low within % of 20 EMA<input id="touch" type="number" inputmode="decimal" min="0" max="5" step="0.5"></label>
+      <label class="pb">Max stop distance (%)<input id="maxstop" type="number" inputmode="decimal" min="0" max="20" step="0.5"></label>
     </div>
+    <div class="chips pb"><span class="lbl">Status</span><span id="status"><button type="button" class="chip" data-s="all">All</button> <button type="button" class="chip" data-s="near">Nearing</button> <button type="button" class="chip" data-s="bounce">Rebounded</button></span></div>
+    <div class="bo">
     <div class="sub2">Entry quality <span>(optional &middot; leave blank for no filter)</span></div>
     <div class="grid">
       <label>RSI(14) min<input id="rmin" type="number" inputmode="decimal" min="0" max="100" step="1" placeholder="e.g. 55"></label>
@@ -603,11 +674,12 @@ TEMPLATE = r"""<!doctype html>
       <label>Min RS rank (0&ndash;99)<input id="rs" type="number" inputmode="numeric" min="0" max="99" step="1" placeholder="e.g. 80"></label>
     </div>
     <div class="chips"><span class="lbl">Lookback presets</span><span id="presets"></span></div>
+    </div>
     <div class="chips"><span class="lbl">Indices</span><span id="indices"></span></div>
     <p class="rule" id="rule"></p>
   </section>
 
-  <p class="hint">Hover a row for a 6-month chart (candles, 20 EMA red, 50 EMA blue, volume, breakout level) and the key checks. Click a row to pin the full checklist and a reference stop.</p>
+  <p class="hint" id="hint">Hover a row for a 6-month chart (candles, 20 EMA red, 50 EMA blue, volume, breakout level) and the key checks. Click a row to pin the full checklist and a reference stop.</p>
   <div class="tw"><table id="t"><thead><tr id="hr"></tr></thead><tbody id="tb"></tbody></table></div>
 
   <p class="foot" id="foot"></p>
@@ -624,6 +696,8 @@ TEMPLATE = r"""<!doctype html>
 const DATA = __DATA__;
 const MK = DATA.markets;
 let CUR = null, ROWS = [], META = null, CFG = null, PANEL = null;
+let GROUP = "bo", STATUS = "all";
+const PB_DEF = {above: 3, below: 1, touch: 1, maxstop: 10};
 const DEF = {n: 200, adv: 10, px: 5, cap: 15, top: 20};
 const PRESETS = [20, 50, 100, 150, 200, 252];
 const COLS = [
@@ -641,9 +715,23 @@ const COLS = [
 ];
 const $ = id => document.getElementById(id);
 const num = id => { const s = $(id).value.trim(); if (s === "") return null; const v = parseFloat(s); return isNaN(v) ? null : v; };
-const sort = {k: "chg", asc: false};
+const PB_COLS = [
+  {k: "sym", t: "Symbol"}, {k: "idxs", t: "Index"}, {k: "sector", t: "Sector"},
+  {k: "status", t: "Status"}, {k: "close", t: "Close", num: 1}, {k: "chg", t: "Day %", num: 1},
+  {k: "stop", t: "Stop", num: 1, tip: "0.5% under the lowest low since the recent high. Provisional while a stock is still nearing."},
+  {k: "stopPct", t: "Stop %", num: 1, tip: "Distance from the close down to the stop. Tighter is better for position size."},
+  {k: "d20", t: "vs 20 EMA", num: 1}, {k: "dip", t: "Dip %", num: 1, tip: "Fall from the recent high to the lowest low since"},
+  {k: "since", t: "Days", num: 1, tip: "Sessions since the recent high"},
+  {k: "dvol", t: "Dip vol", num: 1, tip: "Average volume during the dip vs the 20 sessions up to the high. Under 1 means volume dried up."},
+  {k: "rs", t: "RS rank", num: 1, tip: "Percentile (0-99) of the 6-month return among all stocks scanned"},
+  {k: "_sg", t: "Signals", num: 1, tip: "Rule-based checks. Click a row for the list."},
+  {k: "earn", t: "Earnings", tip: "Next earnings date, if Yahoo lists one"},
+  {k: "spark", t: "1 month", chart: 1}
+];
+const BO_SORT = {k: "chg", asc: false}, PB_SORT = {k: "stopPct", asc: true};
+let sort = BO_SORT;
 
-const prep = mk => { for (const code in mk) for (const r of mk[code].rows) r.idxs = r.idx.join(" "); };
+const prep = mk => { for (const code in mk) for (const r of mk[code].rows.concat(mk[code].pull || [])) r.idxs = r.idx.join(" "); };
 prep(MK);
 
 function setMarketDefaults() {
@@ -653,6 +741,8 @@ function setMarketDefaults() {
 function setDefaults() {
   $("n").value = DEF.n; $("top").value = DEF.top;
   setMarketDefaults();
+  for (const id in PB_DEF) $(id).value = PB_DEF[id];
+  STATUS = "all";
   for (const id of ["rmin", "rmax", "ext", "rv", "rs"]) $(id).value = "";
 }
 
@@ -675,12 +765,16 @@ function buildStatic() {
   tabs.hidden = DATA.order.length < 2;
   for (const id of ["n", "adv", "px", "cap", "rmin", "rmax", "ext", "rv", "rs"]) $(id).addEventListener("input", update);
   $("top").addEventListener("change", update);
+  for (const id in PB_DEF) $(id).addEventListener("input", update);
+  document.querySelectorAll("#groups .tab").forEach(b => b.addEventListener("click", () => setGroup(b.dataset.g)));
+  document.querySelectorAll("#status .chip").forEach(b => b.addEventListener("click", () => { STATUS = b.dataset.s; update(); }));
   $("reset").addEventListener("click", () => { setDefaults(); update(); });
 }
 
 function setMarket(code) {
   closePanel();
-  CUR = code; META = MK[code].meta; ROWS = MK[code].rows; CFG = META.cfg;
+  CUR = code; META = MK[code].meta; CFG = META.cfg;
+  ROWS = GROUP === "pb" ? MK[code].pull || [] : MK[code].rows;
   DEF.adv = CFG.defaults.adv; DEF.px = CFG.defaults.px; DEF.cap = CFG.defaults.cap;
   document.querySelectorAll("#tabs .tab").forEach(b => b.setAttribute("aria-selected", b.dataset.m === code ? "true" : "false"));
   $("l-adv").textContent = CFG.advLabel; $("l-px").textContent = CFG.pxLabel;
@@ -725,6 +819,37 @@ function matches() {
                           && (rv === null || r.rvol >= rv)
                           && (rs === null || (r.rs !== null && r.rs >= rs)));
 }
+
+function setGroup(g) {
+  closePanel();
+  GROUP = g; sort = g === "pb" ? PB_SORT : BO_SORT;
+  document.querySelectorAll("#groups .tab").forEach(b => b.setAttribute("aria-selected", b.dataset.g === g ? "true" : "false"));
+  document.querySelectorAll(".ctl .bo").forEach(e => e.hidden = g !== "bo");
+  document.querySelectorAll(".ctl .pb").forEach(e => e.hidden = g !== "pb");
+  $("hint").textContent = "Hover a row for a 6-month chart (candles, 20 EMA red, 50 EMA blue, volume, "
+    + (g === "pb" ? "recent high and stop" : "breakout level") + ") and the key checks. Click a row to pin the full checklist and a reference stop.";
+  try { localStorage.setItem("group", g); } catch (e) {}
+  if (CUR) { ROWS = g === "pb" ? MK[CUR].pull || [] : MK[CUR].rows; update(); }
+}
+
+// "Rebounded": a recent low tested the 20 EMA and today closed above it and above yesterday's high.
+// "Nearing": not rebounded, and the close is inside the band around the 20 EMA.
+function statusOf(r) {
+  const v = (id) => { const x = num(id); return x === null ? PB_DEF[id] : x; };
+  if (r.bounce && r.touch <= v("touch")) return "Rebounded";
+  if (r.d20 <= v("above") && r.d20 >= -v("below")) return "Nearing";
+  return null;
+}
+function pbMatches() {
+  const minAdv = (parseFloat($("adv").value) || 0) * CFG.advFactor, minPx = parseFloat($("px").value) || 0;
+  const ms = num("maxstop"), sel = new Set([...document.querySelectorAll(".idx:checked")].map(e => e.value));
+  return ROWS.filter(r => {
+    r.status = statusOf(r);
+    return r.status && (STATUS === "all" || (STATUS === "near") === (r.status === "Nearing"))
+      && r.adv >= minAdv && r.close >= minPx && (ms === null || r.stopPct <= ms) && r.idx.some(i => sel.has(i));
+  });
+}
+const signed = (x, d) => (x >= 0 ? "+" : "") + x.toFixed(d) + "%";
 
 function cell(text, cls) {
   const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; return td;
@@ -776,9 +901,10 @@ function drawPreview(r, N) {
   const cx = r.cx, n = cx.c.length;
   const W = 400, H = 224, L = 6, R = 50, PT = 6, PH = 154, VT = 168, VH = 38;
   const pw = W - L - R, step = pw / n, bw = Math.max(1, step * 0.66);
-  const lvl = levelFor(r.lv, N);
+  const lvl = GROUP === "pb" ? r.peak : levelFor(r.lv, N);
   let hi = Math.max(...cx.h), lo = Math.min(...cx.l);
   if (lvl !== null) { hi = Math.max(hi, lvl); lo = Math.min(lo, lvl); }
+  if (GROUP === "pb") lo = Math.min(lo, r.stop);
   const pad = (hi - lo) * 0.04 || hi * 0.02; hi += pad; lo -= pad;
   const Y = v => PT + (hi - v) / (hi - lo) * PH;
   const X = i => L + (i + 0.5) * step;
@@ -805,7 +931,11 @@ function drawPreview(r, N) {
   line(cx.e2, "e2"); line(cx.e1, "e1");
   if (lvl !== null) {
     svgEl("line", {"class": "lvl", x1: L, x2: L + pw, y1: Y(lvl), y2: Y(lvl)}, svg);
-    svgEl("text", {"class": "lvt", x: L + 4, y: Y(lvl) - 4}, svg).textContent = N + "-session high " + fmtPx(lvl);
+    svgEl("text", {"class": "lvt", x: L + 4, y: Y(lvl) - 4}, svg).textContent = (GROUP === "pb" ? "recent high " : N + "-session high ") + fmtPx(lvl);
+  }
+  if (GROUP === "pb") {
+    svgEl("line", {"class": "stp", x1: L, x2: L + pw, y1: Y(r.stop), y2: Y(r.stop)}, svg);
+    svgEl("text", {"class": "lvt", x: L + 4, y: Y(r.stop) - 4}, svg).textContent = "stop " + fmtPx(r.stop);
   }
   svgEl("text", {x: L, y: H - 3}, svg).textContent = cx.d0;
   svgEl("text", {x: L + pw, y: H - 3, "text-anchor": "end"}, svg).textContent = cx.d1;
@@ -819,6 +949,7 @@ const SEV = {bad: 0, warn: 1, good: 2, info: 3};
 const todayStr = () => new Date().toISOString().slice(0, 10);
 function daysUntil(iso) { return Math.round((Date.parse(iso + "T00:00:00Z") - Date.parse(todayStr() + "T00:00:00Z")) / 864e5); }
 function insights(r, N) {
+  if (GROUP === "pb") return pbInsights(r);
   const out = {items: [], stop: null, good: 0, warn: 0, bad: 0};
   const x = r.x; if (!x) return out;
   const cur = CFG.currency, cx = r.cx, last = cx.c.length - 1;
@@ -890,6 +1021,33 @@ function insights(r, N) {
   out.items.sort((a, b) => SEV[a.l] - SEV[b.l]);
   return out;
 }
+function pbInsights(r) {
+  const out = {items: [], stop: {px: r.stop, risk: r.stopPct, atrMult: r.x.atr > 0 ? (r.close - r.stop) / r.x.atr : null}, good: 0, warn: 0, bad: 0};
+  const add = (g, l, t) => { out.items.push({g, l, t}); if (l !== "info") out[l]++; };
+  const status = statusOf(r), e2 = r.cx.e2[r.cx.e2.length - 1], x = r.x;
+  if (status === "Rebounded") {
+    add("Pullback", "good", "Tested the 20 EMA and closed above the previous day’s high.");
+    if (r.rvol >= 1) add("Pullback", "good", "Rebound volume " + r.rvol.toFixed(1) + "× normal.");
+    else add("Pullback", "warn", "Rebound volume only " + r.rvol.toFixed(1) + "× normal.");
+  } else add("Pullback", "info", "Near the 20 EMA (" + signed(r.d20, 1) + "), no rebound signal yet. Stop is provisional.");
+  add("Pullback", "info", "Down " + r.dip.toFixed(1) + "% from the recent high, " + r.since + (r.since === 1 ? " session ago." : " sessions ago."));
+  if (r.dip > 12) add("Pullback", "warn", "A deep dip for a 20 EMA pullback.");
+  if (r.dvol !== null) {
+    if (r.dvol < 1) add("Pullback", "good", "Volume dried up during the dip (" + r.dvol.toFixed(1) + "×).");
+    else add("Pullback", "warn", "Volume during the dip was " + r.dvol.toFixed(1) + "×: sellers were active.");
+  }
+  add("Trend", "good", "20 EMA above a rising 50 EMA for the last 20 sessions.");
+  if (x.s200 !== null) add("Trend", e2 > x.s200 ? "good" : "warn", "50 EMA is " + (e2 > x.s200 ? "above" : "below") + " the 200-day average.");
+  if (r.rs !== null) add("Trend", r.rs >= 70 ? "good" : r.rs <= 40 ? "warn" : "info", "RS rank " + r.rs + ".");
+  if (out.stop.atrMult !== null && out.stop.atrMult < 1) add("Risk", "warn", "Stop is only " + r.stopPct.toFixed(1) + "% away, inside one normal day’s range: easily hit by noise.");
+  else add("Risk", r.stopPct > 8 ? "warn" : "info", "Stop is " + r.stopPct.toFixed(1) + "% below the close.");
+  if (r.earn) {
+    const d = daysUntil(r.earn);
+    add("Risk", d >= 0 && d <= 2 ? "bad" : d >= 3 && d <= 10 ? "warn" : "info", "Earnings date: " + r.earn + ".");
+  } else add("Risk", "info", "No earnings date available: check before entering.");
+  out.items.sort((a, b) => SEV[a.l] - SEV[b.l]);
+  return out;
+}
 function insList(items, limit) {
   const ul = document.createElement("ul"); ul.className = "ins";
   for (const it of items.slice(0, limit || items.length)) {
@@ -910,7 +1068,8 @@ function sigCell(ins) {
 function legendEl() {
   const lg = document.createElement("div"); lg.className = "lg";
   for (const [txt, css] of [["20 EMA", "border-color:var(--e20)"], ["50 EMA", "border-color:var(--e50)"],
-                            ["breakout level", "border-top-style:dashed;border-color:var(--fg)"]]) {
+                            [GROUP === "pb" ? "recent high" : "breakout level", "border-top-style:dashed;border-color:var(--fg)"]]
+                          .concat(GROUP === "pb" ? [["stop", "border-top-style:dashed;border-color:var(--down)"]] : [])) {
     const s = document.createElement("span"), sw = document.createElement("i");
     sw.className = "sw"; sw.style.cssText = css; s.appendChild(sw); s.appendChild(document.createTextNode(txt)); lg.appendChild(s);
   }
@@ -927,12 +1086,12 @@ function renderPanel() {
   const l = document.createElement("div");
   const b = document.createElement("b"); b.textContent = r.sym; l.appendChild(b);
   const nm = document.createElement("div"); nm.className = "nm2"; nm.textContent = r.name + (r.sector ? " · " + r.sector : ""); l.appendChild(nm);
-  const px = document.createElement("div"); px.textContent = CFG.currency + fmtPx(r.close) + "  (+" + r.chg.toFixed(2) + "% today)"; l.appendChild(px);
+  const px = document.createElement("div"); px.textContent = CFG.currency + fmtPx(r.close) + "  (" + signed(r.chg, 2) + " today)"; l.appendChild(px);
   const x = document.createElement("button"); x.type = "button"; x.className = "x"; x.textContent = "×"; x.setAttribute("aria-label", "Close details"); x.id = "panel-x";
   x.addEventListener("click", closePanel);
   top.appendChild(l); top.appendChild(x); box.appendChild(top);
   box.appendChild(legendEl()); box.appendChild(drawPreview(r, N));
-  if (N < META.minLookback || isNaN(N)) return;
+  if (GROUP === "bo" && (N < META.minLookback || isNaN(N))) return;
   const ins = insights(r, N);
   const ty = document.createElement("div"); ty.className = "tally";
   for (const [cls, n, w] of [["g", ins.good, "positive"], ["w", ins.warn, "caution"], ["b", ins.bad, "warning"]]) {
@@ -942,12 +1101,12 @@ function renderPanel() {
   box.appendChild(ty);
   if (ins.stop) {
     const sb = document.createElement("div"); sb.className = "stop";
-    const k = document.createElement("div"); k.textContent = "Reference stop (the higher of the breakout level and the day’s low)"; sb.appendChild(k);
+    const k = document.createElement("div"); k.textContent = GROUP === "pb" ? "Reference stop (0.5% under the lowest low of the dip)" : "Reference stop (the higher of the breakout level and the day’s low)"; sb.appendChild(k);
     const v = document.createElement("b"); v.textContent = CFG.currency + fmtPx(ins.stop.px); sb.appendChild(v);
     sb.appendChild(document.createTextNode("   " + ins.stop.risk.toFixed(1) + "% below the close" + (ins.stop.atrMult !== null ? " · " + ins.stop.atrMult.toFixed(1) + "× normal daily range" : "")));
     box.appendChild(sb);
   }
-  for (const g of ["Breakout", "Trend", "Risk", "Data check"]) {
+  for (const g of ["Breakout", "Pullback", "Trend", "Risk", "Data check"]) {
     const items = ins.items.filter(i => i.g === g); if (!items.length) continue;
     const h = document.createElement("h3"); h.textContent = g === "Risk" ? "Risk & timing" : g; box.appendChild(h);
     box.appendChild(insList(items));
@@ -994,10 +1153,10 @@ function showPv(r, x, y) {
   pvBox.replaceChildren();
   const hd = document.createElement("div"); hd.className = "hd";
   const b = document.createElement("b"); b.textContent = r.sym; hd.appendChild(b);
-  hd.appendChild(document.createTextNode("  " + r.name + "  ·  " + CFG.currency + fmtPx(r.close) + "  (+" + r.chg.toFixed(2) + "%)"));
+  hd.appendChild(document.createTextNode("  " + r.name + "  ·  " + CFG.currency + fmtPx(r.close) + "  (" + signed(r.chg, 2) + ")"));
   const lg = legendEl();
   pvBox.appendChild(hd); pvBox.appendChild(lg); pvBox.appendChild(drawPreview(r, N));
-  if (N >= META.minLookback) {
+  if (GROUP === "pb" || N >= META.minLookback) {
     const ins = insights(r, N);
     if (ins.items.length) {
       const sig = ins.items.filter(i => i.l !== "info");
@@ -1026,20 +1185,23 @@ function update() {
   hidePv();
   const ac = COLS.find(c => c.k === "adv"); ac.t = CFG.advHeader; ac.tip = CFG.advTip;
   const N = parseInt($("n").value, 10);
+  const pb = GROUP === "pb", cols = pb ? PB_COLS : COLS;
+  document.querySelectorAll("#status .chip").forEach(b => b.classList.toggle("on", b.dataset.s === STATUS));
   document.querySelectorAll("#presets .chip").forEach(b => b.classList.toggle("on", +b.dataset.n === N));
   $("rule").textContent = N >= META.minLookback
     ? "Close is above the highest high of the previous " + N + " sessions, and yesterday’s close was not itself the highest close of its " + N + " sessions."
     : "Enter a lookback of at least " + META.minLookback + " sessions.";
 
-  let list = matches();
+  if (pb) $("rule").textContent = "Uptrend (20 EMA above a rising 50 EMA for 20 sessions, a 50-day high within the last 15 sessions) that has dipped towards the 20 EMA. Sorted by tightest stop first.";
+  let list = pb ? pbMatches() : matches();
   const matched = list ? list.length : 0;
   list = list ? list.slice() : [];
   for (const r of list) { const i = insights(r, N); r._sg = i.good - i.warn - 2 * i.bad; r._ins = i; }
-  const c = COLS.find(x => x.k === sort.k);
+  const c = cols.find(x => x.k === sort.k);
   list.sort((a, b) => {
     let x = a[sort.k], y = b[sort.k], r;
     if (c.num) { x = x ?? -Infinity; y = y ?? -Infinity; r = x === y ? 0 : (x < y ? -1 : 1); }
-    else r = String(x).localeCompare(String(y));
+    else r = String(x ?? "\uffff").localeCompare(String(y ?? "\uffff"));
     return sort.asc ? r : -r;
   });
   const top = parseInt($("top").value, 10);
@@ -1050,7 +1212,7 @@ function update() {
 
   const hr = $("hr"); hr.replaceChildren();
   const th0 = document.createElement("th"); th0.textContent = "#"; hr.appendChild(th0);
-  for (const col of COLS) {
+  for (const col of cols) {
     const th = document.createElement("th");
     th.textContent = col.t + (sort.k === col.k ? (sort.asc ? " ▲" : " ▼") : "");
     if (col.tip) th.title = col.tip;
@@ -1064,8 +1226,8 @@ function update() {
 
   const tb = $("tb"); tb.replaceChildren();
   if (!list.length) {
-    const tr = document.createElement("tr"); const td = cell("No stocks match these settings. Try a shorter lookback or relax the liquidity filter.", "empty");
-    td.colSpan = COLS.length + 1; tr.appendChild(td); tb.appendChild(tr);
+    const tr = document.createElement("tr"); const td = cell(pb ? "No pullbacks match these settings. Try a wider band or stop, or relax the liquidity filter." : "No stocks match these settings. Try a shorter lookback or relax the liquidity filter.", "empty");
+    td.colSpan = cols.length + 1; tr.appendChild(td); tb.appendChild(tr);
     if (PANEL) renderPanel();
     return;
   }
@@ -1083,6 +1245,21 @@ function update() {
     s.appendChild(a); s.appendChild(nm); tr.appendChild(s);
     tr.appendChild(cell(r.idxs.replaceAll(" ", " · ")));
     tr.appendChild(cell(r.sector || "—"));
+    if (pb) {
+      const st = cell(r.status, r.status === "Rebounded" ? "up" : ""); st.style.textAlign = "left"; tr.appendChild(st);
+      tr.appendChild(cell(fmt2(r.close)));
+      tr.appendChild(cell(signed(r.chg, 2), r.chg >= 0 ? "up" : "dn"));
+      tr.appendChild(cell(fmt2(r.stop)));
+      tr.appendChild(cell(r.stopPct.toFixed(1) + "%"));
+      tr.appendChild(cell(signed(r.d20, 1)));
+      tr.appendChild(cell(r.dip.toFixed(1) + "%"));
+      tr.appendChild(cell(String(r.since)));
+      tr.appendChild(cell(r.dvol === null ? "—" : r.dvol.toFixed(1) + "×"));
+      tr.appendChild(cell(r.rs === null ? "—" : String(r.rs)));
+      tr.appendChild(sigCell(r._ins));
+      tr.appendChild(cell(r.earn || "—"));
+      tr.appendChild(sparkCell(r.spark, r.m1));
+    } else {
     tr.appendChild(cell(fmt2(r.close)));
     tr.appendChild(cell("+" + r.chg.toFixed(2) + "%", "up"));
     tr.appendChild(cell((r.m1 >= 0 ? "+" : "") + r.m1.toFixed(1) + "%", r.m1 >= 0 ? "up" : "dn"));
@@ -1094,6 +1271,7 @@ function update() {
     tr.appendChild(cell(r.rvol.toFixed(1) + "×"));
     tr.appendChild(cell(fmtAdv(r.adv)));
     tr.appendChild(cell((r.n1 >= r.bars ? "≥ " : "") + r.n1));
+    }
     if (PANEL && PANEL.r === r) { tr.classList.add("sel"); PANEL.tr = tr; }
     tb.appendChild(tr);
   });
@@ -1107,6 +1285,9 @@ buildStatic(); setDefaults();
     start = null;
     try { const saved = localStorage.getItem("market"); if (saved && MK[saved]) start = saved; } catch (e) {}
   }
+  let g = "bo";
+  try { if (localStorage.getItem("group") === "pb") g = "pb"; } catch (e) {}
+  setGroup(g);
   setMarket(start || DATA.order[0]);
 })();
 
@@ -1139,7 +1320,7 @@ async function loadNew() {
     const nd = JSON.parse(html.split("const DATA = ", 2)[1].split(";\nconst MK", 1)[0]);
     if (nd.order.join() !== DATA.order.join()) { location.reload(); return; }
     const keep = {};
-    for (const id of ["n", "adv", "px", "cap", "top", "rmin", "rmax", "ext", "rv", "rs"]) keep[id] = $(id).value;
+    for (const id of ["n", "adv", "px", "cap", "top", "rmin", "rmax", "ext", "rv", "rs", "above", "below", "touch", "maxstop"]) keep[id] = $(id).value;
     const off = [...document.querySelectorAll(".idx:not(:checked)")].map(e => e.value);
     prep(nd.markets);
     for (const code of nd.order) MK[code] = nd.markets[code];
@@ -1195,6 +1376,7 @@ def process_market(code: str, cons: pd.DataFrame, prices: dict, loaded: dict) ->
     cfg = MARKETS[code]
     meta_by_yf = cons.set_index("yf")
     rows: list[dict] = []
+    pull: list[dict] = []
     dates: list[str] = []
     ret6: dict[str, tuple[str, float]] = {}
     scanned = 0
@@ -1216,11 +1398,11 @@ def process_market(code: str, cons: pd.DataFrame, prices: dict, loaded: dict) ->
         r6 = six_month_return(df)
         if r6 is not None:
             ret6[yf_sym] = (last, r6)
-        st = breakout_stats(df)
-        if st:
-            m = meta_by_yf.loc[yf_sym]
-            st.update(yf=yf_sym, sym=m["symbol"], name=m["name"], sector=m["sector"], idx=list(m["idx"]))
-            rows.append(st)
+        for st, out in ((breakout_stats(df), rows), (pullback_stats(df), pull)):
+            if st:
+                m = meta_by_yf.loc[yf_sym]
+                st.update(yf=yf_sym, sym=m["symbol"], name=m["name"], sector=m["sector"], idx=list(m["idx"]))
+                out.append(st)
 
     if scanned < cfg["min_tickers"]:
         raise RuntimeError(f"only {scanned} tickers returned data (need {cfg['min_tickers']})")
@@ -1234,9 +1416,10 @@ def process_market(code: str, cons: pd.DataFrame, prices: dict, loaded: dict) ->
                     f"so the other {len(behind)} are left out. A later run fills them in once Yahoo catches up.")
         print("  " + coverage)
     rows = [r for r in rows if r.pop("date") == data_date]
+    pull = [r for r in pull if r.pop("date") == data_date]
     ranks = rs_ranks({k: v for k, (d, v) in ret6.items() if d == data_date})
     pairs = []
-    for r in rows:
+    for r in rows + pull:
         yf_sym = r.pop("yf")
         r["rs"] = ranks.get(yf_sym)
         pairs.append((r, yf_sym))
@@ -1260,7 +1443,7 @@ def process_market(code: str, cons: pd.DataFrame, prices: dict, loaded: dict) ->
     uni = {}
     for a, b, y in zip(cons["symbol"], cons["name"], cons["yf"]):
         uni[str(a)] = [str(a), str(b)] + (list(quote[y]) if y in quote else [])
-    return {"rows": rows, "meta": meta, "uni": [uni[k] for k in sorted(uni)]}
+    return {"rows": rows, "pull": pull, "meta": meta, "uni": [uni[k] for k in sorted(uni)]}
 
 
 # --------------------------------------------------------------- earnings --
@@ -1326,7 +1509,7 @@ def attach_earnings(pairs: list[tuple[dict, str]]) -> None:
         except Exception:
             return False
 
-    need = [yf for _, yf in pairs if not fresh(cache.get(yf, {}))]
+    need = list(dict.fromkeys(yf for _, yf in pairs if not fresh(cache.get(yf, {}))))
     if need:
         try:
             got = fetch_earnings(need)
@@ -1354,7 +1537,7 @@ def cache_path(code: str) -> Path:
 def payload_sig(payload: dict) -> str:
     """Fingerprint of a market's results, ignoring the refresh time, so a re-run with nothing new changes nothing."""
     import hashlib
-    body = {"rows": payload["rows"], "meta": {k: v for k, v in payload["meta"].items() if k != "generated"}}
+    body = {"rows": payload["rows"], "pull": payload.get("pull", []), "meta": {k: v for k, v in payload["meta"].items() if k != "generated"}}
     return hashlib.sha1(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -1389,7 +1572,8 @@ def main() -> int:
             refreshed += 1
             m = payloads[code]["meta"]
             print(f"{cfg['name']}: scanned {m['scanned']}; {len(payloads[code]['rows'])} stocks are breakouts "
-                  f"for at least one lookback; session {m['date']}")
+                  f"for at least one lookback; "
+                  f"{len(payloads[code]['pull'])} are 20 EMA pullback candidates; session {m['date']}")
         except Exception as e:
             print(f"WARNING: {cfg['name']} could not be refreshed: {e}", file=sys.stderr)
             cached = load_cache(code)
