@@ -172,6 +172,7 @@ async function loadMarket(m, force) {
   if (MD[m] && !force) return MD[m];
   const d = await getJSON(MKT[m].file, { bust: force });
   d.rows.forEach(r => { r.sg = null; });
+  d.pull = d.pull || [];
   MD[m] = d; return d;
 }
 async function loadMeta(force) {
@@ -269,7 +270,8 @@ function dayTotal() {
 /* ------------------------------------------------------------ screener state -- */
 function defaultFilters(m) {
   const d = (MD[m] && MD[m].meta.cfg.defaults) || { adv: 10, px: 5, cap: 15 };
-  return { N: SC.DEF_N, adv: d.adv, px: d.px, cap: d.cap, rmin: "", rmax: "", ext: "", rv: "", rs: "", idx: ((MD[m] && MD[m].meta.indices) || []).map(i => i.code), sort: "chg", asc: false, top: SC.DEF_TOP, q: "" };
+  return { N: SC.DEF_N, adv: d.adv, px: d.px, cap: d.cap, rmin: "", rmax: "", ext: "", rv: "", rs: "", idx: ((MD[m] && MD[m].meta.indices) || []).map(i => i.code), sort: "chg", asc: false, top: SC.DEF_TOP, q: "",
+    above: SC.PB_DEF.above, below: SC.PB_DEF.below, touch: SC.PB_DEF.touch, maxstop: SC.PB_DEF.maxstop, status: "all", pbSort: "stopPct", pbAsc: true };
 }
 const FL = {};
 function filters(m) {
@@ -278,13 +280,14 @@ function filters(m) {
   return FL[m];
 }
 const saveFilters = m => ls.set("bd-fl-" + (m || M), JSON.stringify(FL[m || M]));
-function screened(m) {
+/* grp: "bo" = N-day breakout, "pb" = 20 EMA pullback. Home always shows breakouts, so it is the default. */
+function screened(m, grp) {
   m = m || M; const d = MD[m]; if (!d) return { list: [], matched: 0, N: 0 };
-  const f = filters(m), base = SC.matches(d.rows, f, d.meta.cfg, d.meta.minLookback);
+  const f = filters(m), pb = grp === "pb", base = pb ? SC.pbMatches(d.pull, f, d.meta.cfg) : SC.matches(d.rows, f, d.meta.cfg, d.meta.minLookback);
   if (!base) return { list: [], matched: 0, N: f.N, bad: true };
   let list = base;
   const q = (f.q || "").trim().toLowerCase();
   if (q) list = list.filter(r => r.sym.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q));
-  const keyed = SC.sortRows(list, f.sort, f.asc, f.N, d.meta.cfg);
+  const keyed = pb ? SC.pbSortRows(list, f.pbSort, f.pbAsc, f) : SC.sortRows(list, f.sort, f.asc, f.N, d.meta.cfg);
   return { list: f.top > 0 ? keyed.slice(0, f.top) : keyed, matched: list.length, N: f.N };
 }

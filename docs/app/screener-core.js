@@ -133,5 +133,72 @@
     return keyed;
   }
 
-  return { PRESETS, DEF_N, DEF_TOP, SORTS, levelFor, matches, insights, sortRows, daysUntil };
+  /* ---- 20 EMA pullback: same rules as the web page (screener.py). Rows come from the market file's "pull" list. ---- */
+  const PB_DEF = { above: 3, below: 1, touch: 1, maxstop: 10 };
+  const given = v => v != null && v !== "" && !isNaN(+v);
+  const signed = (x, d) => (x >= 0 ? "+" : "") + x.toFixed(d) + "%";
+
+  /* "Rebounded": a recent low tested the 20 EMA and the close is above it and above the previous day's high.
+     "Nearing": not rebounded, and the close is inside the band around the 20 EMA. Otherwise null. */
+  function pbStatus(r, f) {
+    const v = k => (given(f[k]) ? +f[k] : PB_DEF[k]);
+    if (r.bounce && r.touch <= v("touch")) return "Rebounded";
+    if (r.d20 <= v("above") && r.d20 >= -v("below")) return "Nearing";
+    return null;
+  }
+
+  /* f = { adv, px, above, below, touch, maxstop, status:"all"|"near"|"bounce", idx:[codes] }; a blank maxstop means no limit. */
+  function pbMatches(rows, f, cfg) {
+    const minAdv = (+f.adv || 0) * cfg.advFactor, minPx = +f.px || 0, sel = new Set(f.idx || []);
+    return rows.filter(r => {
+      const st = pbStatus(r, f);
+      return st && (f.status === "near" ? st === "Nearing" : f.status === "bounce" ? st === "Rebounded" : true)
+        && r.adv >= minAdv && r.close >= minPx && (!given(f.maxstop) || r.stopPct <= +f.maxstop) && r.idx.some(i => sel.has(i));
+    });
+  }
+
+  function pbInsights(r, f, now) {
+    const out = { items: [], stop: { px: r.stop, risk: r.stopPct, atrMult: r.x.atr > 0 ? (r.close - r.stop) / r.x.atr : null }, good: 0, warn: 0, bad: 0 };
+    const add = (g, l, t) => { out.items.push({ g, l, t }); if (l !== "info") out[l]++; };
+    const status = pbStatus(r, f), e2 = r.cx.e2[r.cx.e2.length - 1], x = r.x;
+    if (status === "Rebounded") {
+      add("Pullback", "good", "Tested the 20 EMA and closed above the previous day’s high.");
+      if (r.rvol >= 1) add("Pullback", "good", "Rebound volume " + r.rvol.toFixed(1) + "× normal.");
+      else add("Pullback", "warn", "Rebound volume only " + r.rvol.toFixed(1) + "× normal.");
+    } else if (status === "Nearing") add("Pullback", "info", "Near the 20 EMA (" + signed(r.d20, 1) + "), no rebound signal yet. Stop is provisional.");
+    else add("Pullback", "info", "Outside your pullback bands (" + signed(r.d20, 1) + " from the 20 EMA).");
+    add("Pullback", "info", "Down " + r.dip.toFixed(1) + "% from the recent high, " + r.since + (r.since === 1 ? " session ago." : " sessions ago."));
+    if (r.dip > 12) add("Pullback", "warn", "A deep dip for a 20 EMA pullback.");
+    if (r.dvol !== null) {
+      if (r.dvol < 1) add("Pullback", "good", "Volume dried up during the dip (" + r.dvol.toFixed(1) + "×).");
+      else add("Pullback", "warn", "Volume during the dip was " + r.dvol.toFixed(1) + "×: sellers were active.");
+    }
+    add("Trend", "good", "20 EMA above a rising 50 EMA for the last 20 sessions.");
+    if (x.s200 !== null) add("Trend", e2 > x.s200 ? "good" : "warn", "50 EMA is " + (e2 > x.s200 ? "above" : "below") + " the 200-day average.");
+    if (r.rs !== null) add("Trend", r.rs >= 70 ? "good" : r.rs <= 40 ? "warn" : "info", "RS rank " + r.rs + ".");
+    if (out.stop.atrMult !== null && out.stop.atrMult < 1) add("Risk", "warn", "Stop is only " + r.stopPct.toFixed(1) + "% away, inside one normal day’s range: easily hit by noise.");
+    else add("Risk", r.stopPct > 8 ? "warn" : "info", "Stop is " + r.stopPct.toFixed(1) + "% below the close.");
+    if (r.earn) {
+      const d = daysUntil(r.earn, now);
+      add("Risk", d >= 0 && d <= 2 ? "bad" : d >= 3 && d <= 10 ? "warn" : "info", "Earnings date: " + r.earn + ".");
+    } else add("Risk", "info", "No earnings date available: check before entering.");
+    out.items.sort((a, b) => SEV[a.l] - SEV[b.l]);
+    return out;
+  }
+
+  const PB_SORTS = [
+    { k: "stopPct", t: "Stop %", num: 1 }, { k: "d20", t: "From 20 EMA", num: 1 }, { k: "dip", t: "Dip %", num: 1 }, { k: "dvol", t: "Dip volume", num: 1 },
+    { k: "rs", t: "RS rank", num: 1 }, { k: "sg", t: "Signals", num: 1 }, { k: "chg", t: "Day %", num: 1 }, { k: "adv", t: "Liquidity", num: 1 }, { k: "sym", t: "A–Z" },
+  ];
+  function pbSortRows(list, key, asc, f, now) {
+    const keyed = list.map(r => { const ins = pbInsights(r, f, now); return { r, ins, sg: ins.good - ins.warn - 2 * ins.bad, status: pbStatus(r, f) }; });
+    keyed.sort((a, b) => {
+      let x = key === "sg" ? a.sg : a.r[key], y = key === "sg" ? b.sg : b.r[key], c;
+      if (key !== "sym") { x = x ?? -Infinity; y = y ?? -Infinity; c = x === y ? 0 : (x < y ? -1 : 1); } else c = String(x).localeCompare(String(y));
+      return asc ? c : -c;
+    });
+    return keyed;
+  }
+
+  return { PB_DEF, PB_SORTS, pbStatus, pbMatches, pbInsights, pbSortRows, PRESETS, DEF_N, DEF_TOP, SORTS, levelFor, matches, insights, sortRows, daysUntil };
 });
