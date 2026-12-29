@@ -42,10 +42,12 @@ jobs:
       # Paper trading: fills pending orders from the day's complete bars and refreshes docs/fx.json.
       # Does nothing until the FIREBASE_SERVICE_ACCOUNT secret exists, and never blocks the screener if it fails.
       - name: Install paper-trading dependencies
+        if: github.ref == 'refs/heads/main'   # test runs on other branches never touch paper orders
         continue-on-error: true
         run: pip install -r paper/requirements.txt
 
       - name: Run paper-trading engine
+        if: github.ref == 'refs/heads/main'   # test runs on other branches never touch paper orders
         continue-on-error: true
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
