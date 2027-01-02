@@ -200,5 +200,52 @@
     return keyed;
   }
 
-  return { PB_DEF, PB_SORTS, pbStatus, pbMatches, pbInsights, pbSortRows, PRESETS, DEF_N, DEF_TOP, SORTS, levelFor, matches, insights, sortRows, daysUntil };
+  /* ---- 20/50 EMA crossover: same rules as the web page. Rows come from the market file's "cross" list. ---- */
+  const XO_DEF = { xwin: 10, xbelow: 10, xrange: 1, xstop: 10 };
+
+  /* f = { adv, px, xwin, xbelow, xrange, xstop, idx }; a blank xstop means no limit, other blanks use the default. */
+  function xoMatches(rows, f, cfg) {
+    const minAdv = (+f.adv || 0) * cfg.advFactor, minPx = +f.px || 0, sel = new Set(f.idx || []);
+    const v = k => (given(f[k]) ? +f[k] : XO_DEF[k]);
+    return rows.filter(r => r.since < v("xwin") && r.below >= v("xbelow") && r.rng >= v("xrange")
+      && r.adv >= minAdv && r.close >= minPx && (!given(f.xstop) || r.stopPct <= +f.xstop) && r.idx.some(i => sel.has(i)));
+  }
+
+  function xoInsights(r, now) {
+    const out = { items: [], stop: { px: r.stop, risk: r.stopPct, atrMult: r.x.atr > 0 ? (r.close - r.stop) / r.x.atr : null }, good: 0, warn: 0, bad: 0 };
+    const add = (g, l, t) => { out.items.push({ g, l, t }); if (l !== "info") out[l]++; };
+    add("Crossover", "good", "20 EMA crossed above the 50 EMA " + (r.since === 0 ? "in the latest session" : r.since + (r.since === 1 ? " session ago" : " sessions ago")) + ", after " + r.below + " sessions below.");
+    if (r.xvol !== null) add("Crossover", r.xvol >= 1.5 ? "good" : r.xvol < 1 ? "warn" : "info", "Volume on the cross day was " + r.xvol.toFixed(1) + "× normal.");
+    if (r.ncross > 1) add("Crossover", "warn", r.ncross + " upward crosses in 60 sessions: a choppy stock.");
+    if (r.move >= 10) add("Crossover", "warn", "Already up " + r.move.toFixed(1) + "% since the cross.");
+    add("Trend", "good", "Close is above the 200 EMA.");
+    add("Trend", r.slope > 0 ? "good" : "warn", "50 EMA is " + (r.slope > 0 ? "rising" : "flat or falling") + " (" + signed(r.slope, 1) + " in 10 sessions).");
+    if (r.rs !== null) add("Trend", r.rs >= 70 ? "good" : r.rs <= 40 ? "warn" : "info", "RS rank " + r.rs + ".");
+    if (r.d20 > 8) add("Risk", "warn", "Stretched " + r.d20.toFixed(1) + "% above the 20 EMA.");
+    if (out.stop.atrMult !== null && out.stop.atrMult < 1) add("Risk", "warn", "Stop is only " + r.stopPct.toFixed(1) + "% away, inside one normal day’s range.");
+    else add("Risk", r.stopPct > 8 ? "warn" : "info", "Stop is " + r.stopPct.toFixed(1) + "% below the close.");
+    if (r.earn) {
+      const d = daysUntil(r.earn, now);
+      add("Risk", d >= 0 && d <= 2 ? "bad" : d >= 3 && d <= 10 ? "warn" : "info", "Earnings date: " + r.earn + ".");
+    } else add("Risk", "info", "No earnings date available: check before entering.");
+    out.items.sort((a, b) => SEV[a.l] - SEV[b.l]);
+    return out;
+  }
+
+  const XO_SORTS = [
+    { k: "since", t: "Days since cross" }, { k: "stopPct", t: "Stop %" }, { k: "move", t: "Since cross %" }, { k: "xvol", t: "Cross volume" },
+    { k: "rs", t: "RS rank" }, { k: "sg", t: "Signals" }, { k: "chg", t: "Day %" }, { k: "adv", t: "Liquidity" }, { k: "sym", t: "A–Z" },
+  ];
+  function xoSortRows(list, key, asc, now) {
+    const keyed = list.map(r => { const ins = xoInsights(r, now); return { r, ins, sg: ins.good - ins.warn - 2 * ins.bad }; });
+    keyed.sort((a, b) => {
+      let x = key === "sg" ? a.sg : a.r[key], y = key === "sg" ? b.sg : b.r[key], c;
+      if (key !== "sym") { x = x ?? -Infinity; y = y ?? -Infinity; c = x === y ? 0 : (x < y ? -1 : 1); } else c = String(x).localeCompare(String(y));
+      if (!c) return a.r.stopPct - b.r.stopPct;
+      return asc ? c : -c;
+    });
+    return keyed;
+  }
+
+  return { XO_DEF, XO_SORTS, xoMatches, xoInsights, xoSortRows, PB_DEF, PB_SORTS, pbStatus, pbMatches, pbInsights, pbSortRows, PRESETS, DEF_N, DEF_TOP, SORTS, levelFor, matches, insights, sortRows, daysUntil };
 });

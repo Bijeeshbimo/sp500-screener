@@ -173,6 +173,7 @@ async function loadMarket(m, force) {
   const d = await getJSON(MKT[m].file, { bust: force });
   d.rows.forEach(r => { r.sg = null; });
   d.pull = d.pull || [];
+  d.cross = d.cross || [];
   MD[m] = d; return d;
 }
 async function loadMeta(force) {
@@ -271,7 +272,8 @@ function dayTotal() {
 function defaultFilters(m) {
   const d = (MD[m] && MD[m].meta.cfg.defaults) || { adv: 10, px: 5, cap: 15 };
   return { N: SC.DEF_N, adv: d.adv, px: d.px, cap: d.cap, rmin: "", rmax: "", ext: "", rv: "", rs: "", idx: ((MD[m] && MD[m].meta.indices) || []).map(i => i.code), sort: "chg", asc: false, top: SC.DEF_TOP, q: "",
-    above: SC.PB_DEF.above, below: SC.PB_DEF.below, touch: SC.PB_DEF.touch, maxstop: SC.PB_DEF.maxstop, status: "all", pbSort: "stopPct", pbAsc: true };
+    above: SC.PB_DEF.above, below: SC.PB_DEF.below, touch: SC.PB_DEF.touch, maxstop: SC.PB_DEF.maxstop, status: "all", pbSort: "stopPct", pbAsc: true,
+    xwin: SC.XO_DEF.xwin, xbelow: SC.XO_DEF.xbelow, xrange: SC.XO_DEF.xrange, xstop: SC.XO_DEF.xstop, xoSort: "since", xoAsc: true };
 }
 const FL = {};
 function filters(m) {
@@ -280,14 +282,14 @@ function filters(m) {
   return FL[m];
 }
 const saveFilters = m => ls.set("bd-fl-" + (m || M), JSON.stringify(FL[m || M]));
-/* grp: "bo" = N-day breakout, "pb" = 20 EMA pullback. Home always shows breakouts, so it is the default. */
+/* grp: "bo" = N-day breakout, "pb" = 20 EMA pullback, "xo" = 20/50 crossover. Home always shows breakouts, so it is the default. */
 function screened(m, grp) {
   m = m || M; const d = MD[m]; if (!d) return { list: [], matched: 0, N: 0 };
-  const f = filters(m), pb = grp === "pb", base = pb ? SC.pbMatches(d.pull, f, d.meta.cfg) : SC.matches(d.rows, f, d.meta.cfg, d.meta.minLookback);
+  const f = filters(m), pb = grp === "pb", xo = grp === "xo", base = pb ? SC.pbMatches(d.pull, f, d.meta.cfg) : xo ? SC.xoMatches(d.cross, f, d.meta.cfg) : SC.matches(d.rows, f, d.meta.cfg, d.meta.minLookback);
   if (!base) return { list: [], matched: 0, N: f.N, bad: true };
   let list = base;
   const q = (f.q || "").trim().toLowerCase();
   if (q) list = list.filter(r => r.sym.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q));
-  const keyed = pb ? SC.pbSortRows(list, f.pbSort, f.pbAsc, f) : SC.sortRows(list, f.sort, f.asc, f.N, d.meta.cfg);
+  const keyed = pb ? SC.pbSortRows(list, f.pbSort, f.pbAsc, f) : xo ? SC.xoSortRows(list, f.xoSort, f.xoAsc) : SC.sortRows(list, f.sort, f.asc, f.N, d.meta.cfg);
   return { list: f.top > 0 ? keyed.slice(0, f.top) : keyed, matched: list.length, N: f.N };
 }

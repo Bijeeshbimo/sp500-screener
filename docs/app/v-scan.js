@@ -1,11 +1,12 @@
 /* Screener tab, its filter sheet, and the stock detail page (chart, checklist, your position). */
 "use strict";
 
-let SG = ls.get("bd-group") === "pb" ? "pb" : "bo";          // which screen the Screener tab shows
+let SG = ["pb", "xo"].includes(ls.get("bd-group")) ? ls.get("bd-group") : "bo";          // which screen the Screener tab shows
 const activeFilterCount = m => {
   const f = filters(m), d = defaultFilters(m), all = ((MD[m] && MD[m].meta.indices) || []).length;
   let n = 0;
   if (SG === "pb") { for (const k of ["adv", "px", "above", "below", "touch", "maxstop"]) if (String(f[k]) !== String(d[k])) n++; }
+  else if (SG === "xo") { for (const k of ["adv", "px", "xwin", "xbelow", "xrange", "xstop"]) if (String(f[k]) !== String(d[k])) n++; }
   else {
     for (const k of ["adv", "px", "cap"]) if (+f[k] !== +d[k]) n++;
     for (const k of ["rmin", "rmax", "ext", "rv", "rs"]) if (f[k] !== "" && f[k] != null) n++;
@@ -15,12 +16,13 @@ const activeFilterCount = m => {
 };
 
 function scanList() {
-  const d = MD[M], f = filters(M), sc = screened(M, SG), pb = SG === "pb";
+  const d = MD[M], f = filters(M), sc = screened(M, SG), pb = SG === "pb", xo = SG === "xo";
   if (sc.bad) return `<div class="card empty"><b>Lookback too short</b>Use at least ${d.meta.minLookback} sessions.</div>`;
   if (pb && !sc.list.length) return emptyBox("🔍", "No pullbacks match", d.pull.length ? "Try a wider band or stop, or relax the liquidity filter." : "The pullback list is not in this data yet. It appears after the next screener run.", `<button class="btn sm brand" data-act="filters">Change filters</button>`);
+  if (xo && !sc.list.length) return emptyBox("🔍", "No crossovers match", d.cross.length ? "Try a longer window, or relax the other filters." : "The crossover list is not in this data yet. It appears after the next screener run.", `<button class="btn sm brand" data-act="filters">Change filters</button>`);
   if (!sc.list.length) return emptyBox("🔍", "No stocks match", `Nothing broke out above its ${f.N}-session high with these filters. Try a shorter lookback or relax the liquidity filter.`, `<button class="btn sm brand" data-act="filters">Change filters</button>`);
   const more = sc.matched > sc.list.length;
-  return `<div class="card flush">${sc.list.map(k => (pb ? pbRow : stockRow)(k, M)).join("")}</div>` +
+  return `<div class="card flush">${sc.list.map(k => (pb ? pbRow : xo ? xoRow : stockRow)(k, M)).join("")}</div>` +
     (more ? `<button class="btn ghost block" data-act="showmore" style="margin-top:12px">Show 20 more (${sc.matched - sc.list.length} left)</button>` : "");
 }
 
@@ -32,14 +34,16 @@ function extLink(url, name, domain, letters, color) {
 Views.scan = function () {
   const d = MD[M];
   if (!d) return notices() + skeletons(6);
-  const f = filters(M), sc = screened(M, SG), n = activeFilterCount(M), pb = SG === "pb";
+  const f = filters(M), sc = screened(M, SG), n = activeFilterCount(M), pb = SG === "pb", xo = SG === "xo";
   const chips = SC.PRESETS.map(p => `<button class="chip" aria-pressed="${f.N === p}" data-act="setN" data-v="${p}">${p}</button>`).join("") +
     (SC.PRESETS.includes(f.N) ? "" : `<button class="chip" aria-pressed="true" data-act="filters">${esc(f.N)}</button>`) + `<button class="chip" data-act="filters">Custom</button>`;
-  const groups = `<div class="seg grpseg" role="group" aria-label="Screen"><button data-act="setgroup" data-v="bo" aria-pressed="${!pb}">N Day breakout</button><button data-act="setgroup" data-v="pb" aria-pressed="${pb}">20EMA pullback</button></div>`;
-  const head = pb
+  const groups = `<div class="seg grpseg" role="group" aria-label="Screen"><button data-act="setgroup" data-v="bo" aria-pressed="${!pb && !xo}">N Day breakout</button><button data-act="setgroup" data-v="pb" aria-pressed="${pb}">20EMA pullback</button><button data-act="setgroup" data-v="xo" aria-pressed="${xo}">20/50 cross</button></div>`;
+  const head = xo
+    ? `<div class="mut" style="font-size:12px;font-weight:600">20 EMA crossed above the 50 EMA, price above the 200 EMA</div>`
+    : pb
     ? `<div><div class="mut" style="font-size:12px;font-weight:600;margin-bottom:6px">Uptrend dipping to its 20 EMA</div><div class="chips">${[["all", "All"], ["near", "Nearing"], ["bounce", "Rebounded"]].map(([k, t]) => `<button class="chip" aria-pressed="${f.status === k}" data-act="setstatus" data-v="${k}">${t}</button>`).join("")}</div></div>`
     : `<div><div class="mut" style="font-size:12px;font-weight:600;margin-bottom:6px">Breakout above the previous ___ session high</div><div class="chips">${chips}</div></div>`;
-  const sorts = pb ? SC.PB_SORTS : SC.SORTS, sk = pb ? f.pbSort : f.sort, asc = pb ? f.pbAsc : f.asc;
+  const sorts = pb ? SC.PB_SORTS : xo ? SC.XO_SORTS : SC.SORTS, sk = pb ? f.pbSort : xo ? f.xoSort : f.sort, asc = pb ? f.pbAsc : xo ? f.xoAsc : f.asc;
   return notices() + groups + `<div style="display:flex;gap:10px">
       <label class="fld" style="flex:1"><input data-in="q" type="search" placeholder="Search symbol or name" value="${esc(f.q)}" autocomplete="off" style="height:44px"></label>
       <button class="ibtn" data-act="filters" aria-label="Filters" style="width:44px;height:44px">${icon("filter")}${n ? `<span class="dot"></span>` : ""}</button></div>
@@ -59,11 +63,11 @@ document.addEventListener("input", e => {
 document.addEventListener("change", e => {
   const el = e.target.closest("[data-in]"); if (!el || TAB !== "scan") return;
   if (el.dataset.in === "sort") { const f = filters(M);
-    if (SG === "pb") { f.pbSort = el.value; f.pbAsc = ["sym", "stopPct", "d20", "dip", "dvol"].includes(el.value); } else { f.sort = el.value; f.asc = el.value === "sym"; }
+    if (SG === "xo") { f.xoSort = el.value; f.xoAsc = ["since", "stopPct", "sym"].includes(el.value); } else if (SG === "pb") { f.pbSort = el.value; f.pbAsc = ["sym", "stopPct", "d20", "dip", "dvol"].includes(el.value); } else { f.sort = el.value; f.asc = el.value === "sym"; }
     saveFilters(); render(); }
 });
 ACT.setN = el => { const f = filters(M); f.N = +el.dataset.v; saveFilters(); render(); refreshLayers(); };
-ACT.toggleasc = () => { const f = filters(M), k = SG === "pb" ? "pbAsc" : "asc"; f[k] = !f[k]; saveFilters(); render(); };
+ACT.toggleasc = () => { const f = filters(M), k = SG === "pb" ? "pbAsc" : SG === "xo" ? "xoAsc" : "asc"; f[k] = !f[k]; saveFilters(); render(); };
 ACT.setgroup = el => { SG = el.dataset.v; ls.set("bd-group", SG); render(); };
 ACT.setstatus = el => { const f = filters(M); f.status = el.dataset.v; saveFilters(); render(); };
 ACT.showmore = () => { const f = filters(M); f.top = (f.top || 0) + 20; saveFilters(); $("#scan-list").innerHTML = scanList(); };
@@ -71,9 +75,15 @@ ACT.showmore = () => { const f = filters(M); f.top = (f.top || 0) + 20; saveFilt
 /* ------------------------------------------------------------ filter sheet -- */
 ACT.filters = () => {
   const d = MD[M]; if (!d) return toast("Data is still loading");
-  const cfg = d.meta.cfg, f = filters(M), pb = SG === "pb";
+  const cfg = d.meta.cfg, f = filters(M), pb = SG === "pb", xo = SG === "xo";
   const L = openSheet(`${sheetHead("Screener filters", esc(cfg.name))}<form id="ff" class="sheet-in g1" novalidate>
-    ${pb ? `<div class="g2"><label class="fld"><span>${esc(cfg.advLabel)}</span><input name="adv" type="number" step="any" inputmode="decimal" value="${esc(f.adv)}"></label>
+    ${xo ? `<div class="g2"><label class="fld"><span>${esc(cfg.advLabel)}</span><input name="adv" type="number" step="any" inputmode="decimal" value="${esc(f.adv)}"></label>
+      <label class="fld"><span>${esc(cfg.pxLabel)}</span><input name="px" type="number" step="any" inputmode="decimal" value="${esc(f.px)}"></label>
+      <label class="fld"><span>Crossed within (sessions, up to 30)</span><input name="xwin" type="number" min="1" max="30" inputmode="numeric" value="${esc(f.xwin)}"></label>
+      <label class="fld"><span>20 below 50 before, at least (sessions)</span><input name="xbelow" type="number" min="1" inputmode="numeric" value="${esc(f.xbelow)}"></label>
+      <label class="fld"><span>Min median daily range (%), 0 = off</span><input name="xrange" type="number" step="any" min="0" inputmode="decimal" value="${esc(f.xrange)}"></label>
+      <label class="fld"><span>Max stop distance (%)</span><input name="xstop" type="number" step="any" min="0" max="20" inputmode="decimal" value="${esc(f.xstop)}"></label></div>
+    <label class="fld"><span>Show top</span><select name="top">${[10, 20, 50, 100, 0].map(v => `<option value="${v}"${+f.top === v ? " selected" : ""}>${v || "All"}</option>`).join("")}</select></label>` : pb ? `<div class="g2"><label class="fld"><span>${esc(cfg.advLabel)}</span><input name="adv" type="number" step="any" inputmode="decimal" value="${esc(f.adv)}"></label>
       <label class="fld"><span>${esc(cfg.pxLabel)}</span><input name="px" type="number" step="any" inputmode="decimal" value="${esc(f.px)}"></label>
       <label class="fld"><span>Nearing: max % above 20 EMA</span><input name="above" type="number" step="any" min="0" max="10" inputmode="decimal" value="${esc(f.above)}"></label>
       <label class="fld"><span>Nearing: max % below 20 EMA</span><input name="below" type="number" step="any" min="0" max="5" inputmode="decimal" value="${esc(f.below)}"></label>
@@ -106,6 +116,12 @@ ACT.resetfilters = () => { const keep = filters(M).q; FL[M] = Object.assign(defa
 ACT.applyfilters = () => {
   const L = topLayer(), f = $("#ff", L.el), cur = filters(M), d = MD[M];
   const keep = k => (val(f, k) === "" ? "" : +val(f, k));
+  if (SG === "xo") {
+    if (!L.idx.size) return errBox(f, "Pick at least one index.");
+    const or = k => (keep(k) === "" ? SC.XO_DEF[k] : keep(k));
+    Object.assign(cur, { adv: keep("adv") || 0, px: keep("px") || 0, xwin: or("xwin"), xbelow: or("xbelow"), xrange: or("xrange"), xstop: keep("xstop"), top: +val(f, "top"), idx: [...L.idx] });
+    saveFilters(); closeTop(); render(); refreshLayers(); return;
+  }
   if (SG === "pb") {
     if (!L.idx.size) return errBox(f, "Pick at least one index.");
     const or = k => (keep(k) === "" ? SC.PB_DEF[k] : keep(k));          // a blank band falls back to its default; a blank stop means no limit
@@ -137,14 +153,15 @@ function stopInfo(p) {
 
 /* The row to show for a symbol: from the screen it was opened from, else from the other one. */
 function findRow(sym, m, grp) {
-  const bo = rowsOf(m).find(x => x.sym === sym), pbr = ((MD[m] && MD[m].pull) || []).find(x => x.sym === sym);
-  if (grp === "pb" && pbr) return { r: pbr, pb: true };
-  return bo ? { r: bo, pb: false } : pbr ? { r: pbr, pb: true } : { r: undefined, pb: false };
+  const lists = { bo: rowsOf(m), pb: (MD[m] && MD[m].pull) || [], xo: (MD[m] && MD[m].cross) || [] };
+  for (const g of [grp || "bo", "bo", "pb", "xo"]) { const r = lists[g].find(x => x.sym === sym); if (r) return { r, grp: g }; }
+  return { r: undefined, grp: "bo" };
 }
+const insightsFor = (r, g, m) => g === "pb" ? SC.pbInsights(r, filters(m)) : g === "xo" ? SC.xoInsights(r) : SC.insights(r, filters(m).N, MD[m].meta.cfg);
 function stockHtml(sym, m, grp) {
-  const d = MD[m], { r, pb } = findRow(sym, m, grp), p = ACC.positions.find(x => x.symbol === sym);
+  const d = MD[m], { r, grp: g } = findRow(sym, m, grp), pb = g === "pb", xo = g === "xo", p = ACC.positions.find(x => x.symbol === sym);
   const cfg = d ? d.meta.cfg : null, N = filters(m).N;
-  const ins = r && cfg ? (pb ? SC.pbInsights(r, filters(m)) : SC.insights(r, N, cfg)) : null;
+  const ins = r && cfg ? insightsFor(r, g, m) : null;
   const name = r ? r.name + (r.sector ? " · " + r.sector : "") : (p ? "Your position" : "");
   const close = r ? r.close : p ? p.price : null, chg = r ? r.chg : null;
   let body = "";
@@ -155,11 +172,11 @@ function stockHtml(sym, m, grp) {
   let chart = "";
   const si = p ? stopInfo(p) : null;
   if (r) {
-    const lv = pb ? r.peak : SC.levelFor(r.lv, N), levels = [];
+    const lv = pb ? r.peak : xo ? null : SC.levelFor(r.lv, N), levels = [];
     if (lv !== null) levels.push({ name: pb ? "Recent high" : N + "-session high", color: "#8a8fa8", v: lv });
-    if (pb && !p) levels.push({ name: "Stop", color: "#e5484d", v: r.stop });
+    if ((pb || xo) && !p) levels.push({ name: "Stop", color: "#e5484d", v: r.stop });
     if (p) { levels.push({ name: "Entry", color: "#4f8cff", v: p.avg }); if (si.stop != null) levels.push({ name: "Stop", color: "#e5484d", v: si.stop }); }
-    chart = Charts.candles(r.cx, { levels, label: sym + " daily chart" });
+    chart = Charts.candles(r.cx, { levels, mark: xo ? { name: "Cross", ago: r.since } : null, label: sym + " daily chart" });
   } else if (p) {
     const sc = storedCandles(p.yf);
     chart = sc ? Charts.candles(sc, { levels: positionLevels(p, si.stop, si.so || si.pbs), vol: false, label: sym + " daily chart" }) : posLineChart(p, si);
@@ -179,17 +196,17 @@ function stockHtml(sym, m, grp) {
 
   // checklist
   if (ins) {
-    body += `<div class="card"><div class="sec" style="padding:0 0 10px"><h2>Checklist</h2><span class="mut" style="font-size:12px">${pb ? "20 EMA pullback" : N + "-session breakout"}</span></div>
+    body += `<div class="card"><div class="sec" style="padding:0 0 10px"><h2>Checklist</h2><span class="mut" style="font-size:12px">${xo ? "20/50 crossover" : pb ? "20 EMA pullback" : N + "-session breakout"}</span></div>
       <div class="tally"><div class="g"><b>${ins.good}</b>positive</div><div class="w"><b>${ins.warn}</b>caution</div><div class="b"><b>${ins.bad}</b>warning</div></div>
-      ${ins.stop ? `<div class="stopbox" style="margin:14px 0 4px"><div><small>${pb ? "Reference stop (0.5% under the lowest low of the dip)" : "Reference stop (higher of the breakout level and the day's low)"}</small><b>${money(ins.stop.px, m)}</b></div>
+      ${ins.stop ? `<div class="stopbox" style="margin:14px 0 4px"><div><small>${xo ? "Reference stop (0.5% under the lowest low of the last 10 sessions)" : pb ? "Reference stop (0.5% under the lowest low of the dip)" : "Reference stop (higher of the breakout level and the day's low)"}</small><b>${money(ins.stop.px, m)}</b></div>
         <div style="text-align:right"><span class="pill dn">${ins.stop.risk.toFixed(1)}% below</span>${ins.stop.atrMult != null ? `<small style="display:block;margin-top:4px">${ins.stop.atrMult.toFixed(1)}× daily range</small>` : ""}</div></div>` : ""}
-      ${["Breakout", "Pullback", "Trend", "Risk", "Data check"].map(g => { const it = ins.items.filter(i => i.g === g); return it.length ? `<div class="grp">${g === "Risk" ? "Risk &amp; timing" : g}</div><ul class="ins">${it.map(i => `<li class="${i.l}">${esc(i.t)}</li>`).join("")}</ul>` : ""; }).join("")}
+      ${["Breakout", "Pullback", "Crossover", "Trend", "Risk", "Data check"].map(g => { const it = ins.items.filter(i => i.g === g); return it.length ? `<div class="grp">${g === "Risk" ? "Risk &amp; timing" : g}</div><ul class="ins">${it.map(i => `<li class="${i.l}">${esc(i.t)}</li>`).join("")}</ul>` : ""; }).join("")}
       <p class="hint">Observations that summarise a chart, not signals to buy or sell.</p></div>`;
   } else if (!p) body += `<div class="card note">This stock is not in the latest screener results, so there is no checklist or chart. You can still place an order.</div>`;
 
   const foot = p
-    ? `<div class="page-ft"><button class="btn sell" data-act="sellpos" data-sym="${esc(sym)}">Sell</button><button class="btn ghost" data-act="setstop" data-sym="${esc(sym)}">${si.so ? "Move stop" : "Set stop"}</button><button class="btn buy" data-act="buystock" data-sym="${esc(sym)}" data-g="${pb ? "pb" : "bo"}">Buy</button></div>`
-    : `<div class="page-ft"><button class="btn buy" data-act="buystock" data-sym="${esc(sym)}" data-g="${pb ? "pb" : "bo"}">Paper trade this · Buy</button></div>`;
+    ? `<div class="page-ft"><button class="btn sell" data-act="sellpos" data-sym="${esc(sym)}">Sell</button><button class="btn ghost" data-act="setstop" data-sym="${esc(sym)}">${si.so ? "Move stop" : "Set stop"}</button><button class="btn buy" data-act="buystock" data-sym="${esc(sym)}" data-g="${g}">Buy</button></div>`
+    : `<div class="page-ft"><button class="btn buy" data-act="buystock" data-sym="${esc(sym)}" data-g="${g}">Paper trade this · Buy</button></div>`;
   return pageHead(sym, esc(name), `<div class="xlinks hd">${extLink(tvUrl(sym, m), "TradingView", "tradingview.com", "TV", "#2962ff")}${extLink(yahooUrl(sym, m), "Yahoo Finance", "finance.yahoo.com", "Y!", "#6001d2")}</div><span class="pill brand" style="margin-left:auto">${esc(MKT[m].name)}</span>`) + `<div class="page-in">${body}</div>` + foot;
 }
 function posLineChart(p, si) {
@@ -208,7 +225,7 @@ function openStock(sym, grp) {
 }
 ACT.stock = el => openStock(el.dataset.sym, el.dataset.g);
 ACT.buystock = el => {
-  const sym = el.dataset.sym, { r, pb } = findRow(sym, M, el.dataset.g), ins = r ? (pb ? SC.pbInsights(r, filters(M)) : SC.insights(r, filters(M).N, MD[M].meta.cfg)) : null;
+  const sym = el.dataset.sym, { r, grp } = findRow(sym, M, el.dataset.g), ins = r ? insightsFor(r, grp, M) : null;
   openTicket({ sym, side: "BUY", type: "STOP", px: r ? r.close : refPrice(sym), stop: ins && ins.stop ? ins.stop.px : "", tag: r ? "screener" : "", note: r ? `From the screener (close ${r.close})` : "" });
 };
 ACT.sellpos = el => { const p = ACC.positions.find(x => x.symbol === el.dataset.sym); if (p) openTicket({ sym: p.symbol, side: "SELL", qty: Math.round(p.qty * 1e6) / 1e6, type: "MARKET" }); };
