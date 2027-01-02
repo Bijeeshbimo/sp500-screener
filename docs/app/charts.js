@@ -48,6 +48,11 @@
       g += `<line x1="${L}" x2="${L + pw}" y1="${Y(lv.v).toFixed(1)}" y2="${Y(lv.v).toFixed(1)}" stroke="${lv.color}" stroke-width="1.3" stroke-dasharray="5 3"/>` +
            `<text x="${L + 3}" y="${(Y(lv.v) - 3).toFixed(1)}" style="fill:${lv.color};font-weight:600">${esc(lv.name)} ${px(lv.v)}</text>`;
     }
+    const mk = opts.mark;                                 // a vertical line on the session `ago` sessions before the latest
+    if (mk && mk.ago >= 0 && mk.ago < n) {
+      const mx = X(n - 1 - mk.ago).toFixed(1);
+      g += `<line x1="${mx}" x2="${mx}" y1="${PT}" y2="${PT + PH}" stroke="#8a8fa8" stroke-width="1.3" stroke-dasharray="5 3"/><text x="${mx - 4}" y="${PT + 10}" text-anchor="end" style="fill:#8a8fa8;font-weight:600">${esc(mk.name)}</text>`;
+    }
     const d0 = d.dates ? d.dates[0] : d.d0, d1 = d.dates ? d.dates[n - 1] : d.d1;
     if (d0) g += `<text x="${L}" y="${H - 2}">${esc(d0)}</text>`;
     if (d1) g += `<text x="${L + pw}" y="${H - 2}" text-anchor="end">${esc(d1)}</text>`;

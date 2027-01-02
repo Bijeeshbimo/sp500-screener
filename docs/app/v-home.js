@@ -19,6 +19,13 @@ function pbRow(k, m) {                                  // k = {r, ins, status}
     <div class="mid"><b>${esc(r.sym)}</b><small>${esc(r.name)}</small><small><span class="pill ${k.status === "Rebounded" ? "up" : "brand"}">${k.status}</span> ${sig(k.ins)}</small></div>
     <div class="end" style="min-width:96px"><b>${money(r.close, m)}</b><small class="${sgn(r.chg)}">${pct(r.chg)}</small><small class="mut" style="display:block">stop ${r.stopPct.toFixed(1)}%</small></div></button>`;
 }
+function xoRow(k, m) {                                  // k = {r, ins}
+  const r = k.r;
+  return `<button class="row" data-act="stock" data-sym="${esc(r.sym)}" data-g="xo">
+    <div class="av">${esc(initials(r.sym))}</div>
+    <div class="mid"><b>${esc(r.sym)}</b><small>${esc(r.name)}</small><small><span class="pill brand">${r.since === 0 ? "Latest session" : r.since + "d ago"}</span> ${sig(k.ins)}</small></div>
+    <div class="end" style="min-width:96px"><b>${money(r.close, m)}</b><small class="${sgn(r.chg)}">${pct(r.chg)}</small><small class="mut" style="display:block">stop ${r.stopPct.toFixed(1)}%</small></div></button>`;
+}
 function miniCard(k) {
   const r = k.r;
   return `<button class="mini" data-act="stock" data-sym="${esc(r.sym)}"><b>${esc(r.sym)}</b><small>${esc(r.name)}</small>
